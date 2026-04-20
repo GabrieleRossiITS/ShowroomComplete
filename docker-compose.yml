@@ -1,0 +1,69 @@
+#! IN PRODUZIONE RIMUOVERE LE PORTE ESPOSTE (5432, 8080, 5173) E USARE SOLO IL PROXY NGINX CHE LE GESTISCE INTERNAMENTE
+
+services:
+    database:
+        image: postgres:17-alpine
+        container_name: showroom_db
+        restart: unless-stopped
+        environment:
+            POSTGRES_USER: ${DB_USER:-appuser}
+            POSTGRES_PASSWORD: ${DB_PASSWORD:-SuperSecret123!}
+            POSTGRES_DB: ${DB_NAME:-mydb}
+        volumes:
+            - db_data:/var/lib/postgresql/data
+            - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-appuser}"]
+            interval: 10s
+            timeout: 5s
+            retries: 5
+        ports:
+            - "5433:5432"
+
+    backend:
+        build:
+            context: ./Showroom_Backend
+            dockerfile: Showroom.Backend/Dockerfile
+        container_name: showroom_backend
+        restart: unless-stopped
+        depends_on:
+            database:
+                condition: service_healthy
+        environment:
+            ASPNETCORE_URLS: http://+:8080
+            ConnectionStrings__db: Host=database;Port=5432;Database=${DB_NAME:-mydb};Username=${DB_USER:-appuser};Password=${DB_PASSWORD:-SuperSecret123!}
+            ASPNETCORE_ENVIRONMENT: Development
+        deploy:
+            resources:
+                limits:
+                    cpus: "0.50"
+                    memory: 512M
+
+    frontend:
+        build:
+            context: ./Showroom
+            dockerfile: Dockerfile
+        container_name: showroom_frontend
+        restart: unless-stopped
+        depends_on:
+            - backend
+        environment:
+            - VITE_SSR_API_URL=http://backend:8080/api
+
+    proxy:
+        build:
+            context: .
+            dockerfile: ./nginx/Dockerfile
+        container_name: showroom_proxy
+        restart: unless-stopped
+        depends_on:
+            - backend
+            - frontend
+        ports:
+            - "80:80"
+            - "443:443"
+        volumes:
+            - ./nginx/ssl:/etc/nginx/ssl:ro
+
+volumes:
+    db_data:
